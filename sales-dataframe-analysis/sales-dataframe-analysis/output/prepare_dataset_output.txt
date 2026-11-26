@@ -1,0 +1,5 @@
+Raw file            : data/raw/Sample - Superstore.csv (9994 rows, 21 columns, windows-1252)
+Prepared file       : data/sales_transactions.csv (9994 rows, 14 columns, UTF-8)
+Columns             : transaction_id, order_id, transaction_date, product_id, product_name, category, sub_category, store_location, state, region, quantity_sold, unit_price, discount, profit
+Currency            : US$ x 83.0 = Rs
+Unit price check    : max |Quantity x UnitPrice x (1 - Discount) - Sales| = 3.64e-12 (US$)

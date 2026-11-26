@@ -1,0 +1,646 @@
+
+====================================================================================================
+               SALES DATA PROCESSING AND BUSINESS INTELLIGENCE USING SPARK DATAFRAMES
+====================================================================================================
+                          Big Data Analytics (23AID302) - Assignment 2
+
+  Spark version            : 3.5.10
+  Scala version            : 2.12.18
+  Java version             : 21.0.13.0.3
+  Master                   : local[4]
+  Application ID           : local-1795715186430
+  Shuffle partitions       : 200
+  Adaptive query execution : true
+  Spark UI                 : http://localhost:4040
+  Dataset                  : data/sales_transactions.csv
+
+####################################################################################################
+#  TASK 2 - CREATE A SPARK DATAFRAME BY LOADING THE CSV DATASET
+####################################################################################################
+  val salesDf = spark.read
+    .option("header", "true")
+    .option("escape", "\"")                          // product names contain quoted inch marks
+    .option("mode", "PERMISSIVE")                     // keep bad rows, record them instead of failing
+    .option("columnNameOfCorruptRecord", "_corrupt_record")
+    .schema(TransactionSchema)                        // explicit types - no inference pass
+    .csv("data/sales_transactions.csv")
+
+  Rows loaded                      : 9994
+  Columns                          : 14
+  Partitions                       : 1
+  Jobs launched by spark.read(...) : 0 (lazy - the file is only read by the first action)
+  Cached as                        : temporary view 'sales_raw' (spark.catalog.cacheTable)
+
+####################################################################################################
+#  TASK 3 - DATAFRAME OPERATIONS
+####################################################################################################
+
+--- 3.1  Schema and structure of the dataset          printSchema / dtypes / show / describe -------
+root
+ |-- transaction_id: integer (nullable = true)
+ |-- order_id: string (nullable = true)
+ |-- transaction_date: date (nullable = true)
+ |-- product_id: string (nullable = true)
+ |-- product_name: string (nullable = true)
+ |-- category: string (nullable = true)
+ |-- sub_category: string (nullable = true)
+ |-- store_location: string (nullable = true)
+ |-- state: string (nullable = true)
+ |-- region: string (nullable = true)
+ |-- quantity_sold: integer (nullable = true)
+ |-- unit_price: double (nullable = true)
+ |-- discount: double (nullable = true)
+ |-- profit: double (nullable = true)
+
+  Rows         : 9994
+  Columns      : 14
+  Column types : 1 x DateType, 2 x IntegerType, 3 x DoubleType, 8 x StringType
+
+  First 5 records:
++--------------+--------------+----------------+---------------+-------------------------+---------------+------------+---------------+----------+------+-------------+----------+--------+---------+
+|transaction_id|      order_id|transaction_date|     product_id|             product_name|       category|sub_category| store_location|     state|region|quantity_sold|unit_price|discount|   profit|
++--------------+--------------+----------------+---------------+-------------------------+---------------+------------+---------------+----------+------+-------------+----------+--------+---------+
+|             1|CA-2016-152156|      2016-11-08|FUR-BO-10001798|Bush Somerset Collecti...|      Furniture|   Bookcases|      Henderson|  Kentucky| South|            2|  10871.34|     0.0|  3478.83|
+|             2|CA-2016-152156|      2016-11-08|FUR-CH-10000454|Hon Deluxe Fabric Upho...|      Furniture|      Chairs|      Henderson|  Kentucky| South|            3|  20250.34|     0.0| 18225.31|
+|             3|CA-2016-138688|      2016-06-12|OFF-LA-10000240|Self-Adhesive Address ...|Office Supplies|      Labels|    Los Angeles|California|  West|            2|    606.73|     0.0|   570.33|
+|             4|US-2015-108966|      2015-10-11|FUR-TA-10000577|Bretford CR4500 Series...|      Furniture|      Tables|Fort Lauderdale|   Florida| South|            5|  28901.43|    0.45|-31791.57|
+|             5|US-2015-108966|      2015-10-11|OFF-ST-10000760|Eldon Fold 'N Roll Car...|Office Supplies|     Storage|Fort Lauderdale|   Florida| South|            2|   1160.34|     0.2|   208.86|
++--------------+--------------+----------------+---------------+-------------------------+---------------+------------+---------------+----------+------+-------------+----------+--------+---------+
+only showing top 5 rows
+
+  Summary statistics of the numeric columns (describe):
++-------+-----------------+-----------------+-------------------+------------------+
+|summary|    quantity_sold|       unit_price|           discount|            profit|
++-------+-----------------+-----------------+-------------------+------------------+
+|  count|             9994|             9994|               9994|              9994|
+|   mean|3.789573744246548|6272.403514109001|0.15620272163298934|2378.5225275165094|
+| stddev|2.225109691141402|15683.80125338639|0.20645196782571626|   19443.588941816|
+|    min|                1|            82.17|                0.0|        -547798.17|
+|    max|               14|        626331.28|                0.8|         697198.01|
++-------+-----------------+-----------------+-------------------+------------------+
+
+
+--- 3.2  Identify missing or invalid values --------------------------------------------------------
+  Missing values per column (a value that fails type conversion is also read as null):
+  +------------------+--------+-------------------+---------------+
+  | Column           | Type   | Null / unparsable | Blank strings |
+  +------------------+--------+-------------------+---------------+
+  | transaction_id   | int    |                 0 |             - |
+  | order_id         | string |                 0 |             0 |
+  | transaction_date | date   |                 0 |             - |
+  | product_id       | string |                 0 |             0 |
+  | product_name     | string |                 0 |             0 |
+  | category         | string |                 0 |             0 |
+  | sub_category     | string |                 0 |             0 |
+  | store_location   | string |                 0 |             0 |
+  | state            | string |                 0 |             0 |
+  | region           | string |                 0 |             0 |
+  | quantity_sold    | int    |                 0 |             - |
+  | unit_price       | double |                 0 |             - |
+  | discount         | double |                 0 |             - |
+  | profit           | double |                 0 |             - |
+  +------------------+--------+-------------------+---------------+
+
+  Validity checks:
+  +--------------------+---------------------------------------+------------+--------------------------------------+
+  | Check              | Rule                                  |    Flagged | Action                               |
+  +--------------------+---------------------------------------+------------+--------------------------------------+
+  | Missing values     | any column is null                    |          0 | rows with nulls would be dropped     |
+  | Malformed CSV rows | _corrupt_record is not null           |          0 | -                                    |
+  | Quantity           | quantity_sold <= 0                    |          0 | would be dropped                     |
+  | Unit price         | unit_price <= 0                       |          0 | would be dropped                     |
+  | Discount           | discount < 0 or >= 1                  |          0 | would be dropped                     |
+  | Date               | transaction_date in the future        |          0 | would be dropped                     |
+  | Product name text  | non-breaking / repeated / edge spaces |        273 | normalised                           |
+  | Duplicate lines    | identical except transaction_id       | 1 group(s) | keep lowest transaction_id           |
+  | Product ID reuse   | one product_id, several names         |     32 IDs | reported; analysis uses product_name |
+  +--------------------+---------------------------------------+------------+--------------------------------------+
+  > Dates run from 2014-01-03 to 2017-12-30. 225 product names contain non-breaking spaces (U+00A0)
+    carried over from the original Windows-1252 export. 1871 lines have negative profit: these are
+    genuine loss-making sales, not invalid data, so they are kept.
+
+  Duplicated order line(s):
++---------------+--------------+----------------+-------------------------------------------------------------------------------+-------------+----------+------+
+|transaction_ids|order_id      |transaction_date|product_name                                                                   |quantity_sold|unit_price|copies|
++---------------+--------------+----------------+-------------------------------------------------------------------------------+-------------+----------+------+
+|[3406, 3407]   |US-2014-150119|2014-04-23      |Global Leather Highback Executive Chair with Pneumatic Height Adjustment, Black|2            |16681.34  |2     |
++---------------+--------------+----------------+-------------------------------------------------------------------------------+-------------+----------+------+
+
+  Product IDs reused for different products (3 of 32 shown):
++---------------+-----------------------------------------------------------------------------------------+
+|     product_id|                                                                            product_names|
++---------------+-----------------------------------------------------------------------------------------+
+|FUR-BO-10002213|[DMI Eclipse Executive Suite Bookcases, Sauder Forest Hills Library, Woodland Oak Finish]|
+|FUR-CH-10001146|                  [Global Task Chair, Black, Global Value Mid-Back Manager's Chair, Gray]|
+|FUR-FU-10001473|        [DAX Wood Document Frame, Eldon Executive Woodline II Desk Accessories, Mahogany]|
++---------------+-----------------------------------------------------------------------------------------+
+only showing top 3 rows
+
+  > Clean DataFrame: 9994 -> 9993 rows (cached as temporary view 'sales_clean').
+
+--- 3.3  Total sales amount for each transaction          total_sales = quantity x unit_price x (1 - discount) 
++--------------+-----------------------------------+-------------+----------+--------+------------+---------------+-----------+
+|transaction_id|                       product_name|quantity_sold|unit_price|discount|gross_amount|discount_amount|total_sales|
++--------------+-----------------------------------+-------------+----------+--------+------------+---------------+-----------+
+|             1|  Bush Somerset Collection Bookcase|            2|  10871.34|     0.0|    21742.68|            0.0|   21742.68|
+|             2|Hon Deluxe Fabric Upholstered St...|            3|  20250.34|     0.0|    60751.02|            0.0|   60751.02|
+|             3|Self-Adhesive Address Labels for...|            2|    606.73|     0.0|     1213.46|            0.0|    1213.46|
+|             4|Bretford CR4500 Series Slim Rect...|            5|  28901.43|    0.45|   144507.15|       65028.22|   79478.93|
+|             5|     Eldon Fold 'N Roll Cart System|            2|   1160.34|     0.2|     2320.68|         464.14|    1856.54|
+|             6|Eldon Expressions Wood and Plast...|            7|    579.34|     0.0|     4055.38|            0.0|    4055.38|
+|             7|                         Newell 322|            4|    151.06|     0.0|      604.24|            0.0|     604.24|
+|             8|     Mitel 5320 IP Phone VoIP phone|            6|  15686.17|     0.2|    94117.02|        18823.4|   75293.62|
+|             9|DXL Angle-View Binders with Lock...|            3|    639.93|     0.2|     1919.79|         383.96|    1535.83|
+|            10|   Belkin F5C206VTEL 6 Outlet Surge|            5|   1907.34|     0.0|      9536.7|            0.0|     9536.7|
++--------------+-----------------------------------+-------------+----------+--------+------------+---------------+-----------+
+only showing top 10 rows
+
+  Total revenue (all transactions) : Rs 190,644,317.52
+  Average sale per transaction     : Rs 19,077.79
+  Smallest / largest transaction   : Rs 36.85 / Rs 1,878,993.84
+  Total discount given             : Rs 47,028,928.12
+
+--- 3.4  Total revenue generated by each product category          groupBy(category).agg(sum(total_sales)) 
++---------------+------------+----------+-------------+---------+-------------+----------+
+|category       |transactions|units_sold|revenue_inr  |share_pct|profit_inr   |margin_pct|
++---------------+------------+----------+-------------+---------+-------------+----------+
+|Technology     |1847        |6939      |69,400,784.73|36.4     |12,072,760.78|17.4      |
+|Furniture      |2120        |8026      |61,562,629.24|32.3     |1,532,456.59 |2.5       |
+|Office Supplies|6026        |22906     |59,680,903.55|31.3     |10,166,737.65|17.0      |
++---------------+------------+----------+-------------+---------+-------------+----------+
+
+
+--- 3.5  Top five best-selling products          groupBy(product_name) -> orderBy(units_sold desc) -> limit(5) 
+  By units sold (ties broken by revenue):
++--------------------------+----------+------+-----------+
+|product_name              |units_sold|orders|revenue_inr|
++--------------------------+----------+------+-----------+
+|Staples                   |215       |46    |62,704.02  |
+|Staple envelope           |170       |48    |140,005.40 |
+|Easy-staple paper         |150       |46    |207,847.95 |
+|Staples in misc. colors   |86        |19    |39,741.39  |
+|KI Adjustable-Height Table|74        |18    |377,869.20 |
++--------------------------+----------+------+-----------+
+
+  For comparison - top five by revenue:
++---------------------------------------------------------------------------+----------+------+------------+
+|product_name                                                               |units_sold|orders|revenue_inr |
++---------------------------------------------------------------------------+----------+------+------------+
+|Canon imageCLASS 2200 Advanced Copier                                      |20        |5     |5,112,785.39|
+|Fellowes PB500 Electric Punch Plastic Comb Binding Machine with Manual Bind|31        |10    |2,278,630.87|
+|Cisco TelePresence System EX90 Videoconferencing Unit                      |6         |1     |1,878,993.84|
+|HON 5400 Series Task Chairs for Big and Tall                               |39        |8     |1,815,257.81|
+|GBC DocuBind TL300 Electric Binding System                                 |37        |11    |1,645,348.77|
++---------------------------------------------------------------------------+----------+------+------------+
+
+
+--- 3.6  Location-wise revenue          groupBy(region) / groupBy(state) / groupBy(store_location, state) 
+  By region:
++-------+---------------+------------+-------------+---------+------------+
+|region |store_locations|transactions|revenue_inr  |share_pct|profit_inr  |
++-------+---------------+------------+-------------+---------+------------+
+|West   |170            |3203        |60,212,999.44|31.6     |8,998,731.63|
+|East   |114            |2847        |56,315,489.15|29.5     |7,597,392.04|
+|Central|186            |2323        |41,602,910.86|21.8     |3,295,628.35|
+|South  |134            |1620        |32,512,918.07|17.1     |3,880,203.00|
++-------+---------------+------------+-------------+---------+------------+
+
+  Top 10 states:
++------------+------------+-------------+-------------+
+|state       |transactions|revenue_inr  |profit_inr   |
++------------+------------+-------------+-------------+
+|California  |2001        |37,988,073.39|6,339,655.46 |
+|New York    |1128        |25,802,730.46|6,145,199.75 |
+|Texas       |985         |14,125,607.71|-2,135,536.55|
+|Washington  |506         |11,507,225.43|2,772,420.21 |
+|Pennsylvania|587         |9,670,488.94 |-1,291,476.60|
+|Florida     |383         |7,426,317.75 |-282,141.98  |
+|Illinois    |492         |6,653,786.39 |-1,046,454.53|
+|Ohio        |468         |6,472,071.46 |-1,407,623.36|
+|Michigan    |255         |6,330,377.97 |2,030,444.66 |
+|Virginia    |224         |5,862,847.76 |1,543,629.88 |
++------------+------------+-------------+-------------+
+
+  Top 10 of the 604 store locations (city + state, because e.g. several states have a 'Springfield'):
++--------------+------------+------------+-------------+
+|store_location|state       |transactions|revenue_inr  |
++--------------+------------+------------+-------------+
+|New York City |New York    |915         |21,278,557.30|
+|Los Angeles   |California  |747         |14,595,661.29|
+|Seattle       |Washington  |428         |9,921,881.60 |
+|San Francisco |California  |510         |9,351,534.64 |
+|Philadelphia  |Pennsylvania|537         |9,053,392.17 |
+|Houston       |Texas       |377         |5,353,895.10 |
+|Chicago       |Illinois    |314         |4,028,781.87 |
+|San Diego     |California  |170         |3,944,245.42 |
+|Detroit       |Michigan    |115         |3,523,096.35 |
+|Jacksonville  |Florida     |75          |3,248,066.23 |
++--------------+------------+------------+-------------+
+
+
+--- 3.7  Transactions where the total sales amount exceeds Rs 10,000          filter(total_sales > 10000) 
+  Transactions above Rs 10,000 : 3441 of 9993 (34.4 % of transactions)
+  Revenue from them            : Rs 171,434,521.17 (89.9 % of revenue)
+
+  The 10 largest:
++--------------+----------------+------------------------------+---------------+--------------+-------------+----------+--------+-----------+
+|transaction_id|transaction_date|                  product_name|       category|store_location|quantity_sold|unit_price|discount|total_sales|
++--------------+----------------+------------------------------+---------------+--------------+-------------+----------+--------+-----------+
+|          2698|      2014-03-18|Cisco TelePresence System E...|     Technology|  Jacksonville|            6| 626331.28|     0.5| 1878993.84|
+|          6827|      2016-10-02|Canon imageCLASS 2200 Advan...|     Technology|     Lafayette|            5| 290499.17|     0.0| 1452495.85|
+|          8154|      2017-03-23|Canon imageCLASS 2200 Advan...|     Technology|       Seattle|            4| 290499.17|     0.0| 1161996.68|
+|          2624|      2017-10-22|Canon imageCLASS 2200 Advan...|     Technology| New York City|            4| 290499.17|     0.2|  929597.34|
+|          4191|      2017-11-17|Canon imageCLASS 2200 Advan...|     Technology|        Newark|            3| 290499.17|     0.0|  871497.51|
+|          9040|      2016-12-17|GBC Ibimaster 500 Manual Pr...|Office Supplies|       Detroit|           13|  63161.34|     0.0|  821097.42|
+|          4099|      2014-09-23|Ibico EPK-21 Electric Bindi...|Office Supplies|   Minneapolis|            5| 156869.17|     0.0|  784345.85|
+|          4278|      2016-04-16|3D Systems Cube Printer, 2n...|     Technology|      Lakewood|            7| 107899.17|     0.0|  755294.19|
+|          8489|      2016-02-02|HP Designjet T520 Inkjet La...|     Technology|     Arlington|            5| 145249.17|     0.0|  726245.85|
+|          6426|      2016-05-23|Canon imageCLASS 2200 Advan...|     Technology|  Philadelphia|            4| 290499.17|     0.4|  697198.01|
++--------------+----------------+------------------------------+---------------+--------------+-------------+----------+--------+-----------+
+only showing top 10 rows
+
+  High-value transactions per category:
++---------------+------------+-------------+
+|category       |transactions|revenue_inr  |
++---------------+------------+-------------+
+|Furniture      |1256        |58,419,747.60|
+|Office Supplies|1112        |47,444,335.27|
+|Technology     |1073        |65,570,438.30|
++---------------+------------+-------------+
+
+
+####################################################################################################
+#  TASK 4 - GROUPING, AGGREGATION, SORTING AND FILTERING
+####################################################################################################
+
+--- 4.1  Yearly performance          groupBy(year) + countDistinct / sum, sorted by year -----------
+  +------+--------+-------------+---------------+-------------------------+--------------+--------+
+  | Year | Orders | Order lines |  Revenue (Rs) | Growth vs previous year |  Profit (Rs) | Margin |
+  +------+--------+-------------+---------------+-------------------------+--------------+--------+
+  | 2014 |    969 |        1992 | 40,169,188.50 |                       - | 4,113,150.78 | 10.2 % |
+  | 2015 |   1038 |        2102 | 39,054,198.15 |                  -2.8 % | 5,114,344.44 | 13.1 % |
+  | 2016 |   1315 |        2587 | 50,564,064.65 |                 +29.5 % | 6,788,999.53 | 13.4 % |
+  | 2017 |   1687 |        3312 | 60,856,866.22 |                 +20.4 % | 7,755,460.27 | 12.7 % |
+  +------+--------+-------------+---------------+-------------------------+--------------+--------+
+
+--- 4.2  Top 3 products in every category          window: dense_rank() over (partition by category order by revenue desc) 
++---------------+----+---------------------------------------------------------------------------+-----+------------+
+|category       |rank|product_name                                                               |units|revenue_inr |
++---------------+----+---------------------------------------------------------------------------+-----+------------+
+|Furniture      |1   |HON 5400 Series Task Chairs for Big and Tall                               |39   |1,815,257.81|
+|Furniture      |2   |Riverside Palais Royal Lawyers Bookcase, Royale Cherry Finish              |24   |1,295,710.14|
+|Furniture      |3   |Bretford Rectangular Conference Table Tops                                 |46   |1,078,609.20|
+|Office Supplies|1   |Fellowes PB500 Electric Punch Plastic Comb Binding Machine with Manual Bind|31   |2,278,630.87|
+|Office Supplies|2   |GBC DocuBind TL300 Electric Binding System                                 |37   |1,645,348.77|
+|Office Supplies|3   |GBC Ibimaster 500 Manual ProClick Binding System                           |48   |1,579,033.48|
+|Technology     |1   |Canon imageCLASS 2200 Advanced Copier                                      |20   |5,112,785.39|
+|Technology     |2   |Cisco TelePresence System EX90 Videoconferencing Unit                      |6    |1,878,993.84|
+|Technology     |3   |Hewlett Packard LaserJet 3310 Copier                                       |38   |1,563,693.94|
++---------------+----+---------------------------------------------------------------------------+-----+------------+
+
+
+--- 4.3  Category x region revenue matrix          groupBy(category).pivot(region) -----------------
++---------------+----------+----------+----------+----------+
+|category       |Central   |East      |South     |West      |
++---------------+----------+----------+----------+----------+
+|Furniture      |13,595,165|17,264,816|9,735,791 |20,966,858|
+|Office Supplies|13,863,192|17,057,833|10,429,059|18,330,820|
+|Technology     |14,144,554|21,992,840|12,348,068|20,915,322|
++---------------+----------+----------+----------+----------+
+
+
+--- 4.4  Effect of discounts on profit          derived column + groupBy + sort --------------------
++-------------+------------+-------------+-------------+----------+
+|discount_band|transactions|revenue_inr  |profit_inr   |margin_pct|
++-------------+------------+-------------+-------------+----------+
+|no discount  |4798        |90,296,403.01|26,641,971.73|29.5      |
+|1 - 20 %     |3803        |70,261,345.80|8,365,195.00 |11.9      |
+|21 - 40 %    |459         |19,410,091.68|-2,971,848.64|-15.3     |
+|above 40 %   |933         |10,676,477.03|-8,263,363.07|-77.4     |
++-------------+------------+-------------+-------------+----------+
+
+
+--- 4.5  Loss-making sub-categories          groupBy + filter on the aggregate (SQL HAVING) + sort ascending 
+  +--------------+--------------+---------------+---------------+------------------+
+  | Sub-category | Transactions |  Revenue (Rs) |   Profit (Rs) | Average discount |
+  +--------------+--------------+---------------+---------------+------------------+
+  | Tables       |          319 | 17,178,139.22 | -1,471,214.89 |           26.1 % |
+  | Bookcases    |          228 |  9,535,039.67 |   -288,222.10 |           21.1 % |
+  | Supplies     |          190 |  3,873,903.65 |    -98,695.15 |            7.7 % |
+  +--------------+--------------+---------------+---------------+------------------+
+  > Insight: margins fall steeply as discounts rise and every band above 20 % discount loses money
+    (4.4). Loss-making sub-categories sold at an average discount above 20 %: Tables (26.1 %),
+    Bookcases (21.1 %). Supplies (7.7 %) loses money despite a low average discount, so discounting
+    alone does not explain every loss.
+
+####################################################################################################
+#  TASK 5 - RDDs vs DATAFRAMES: DATA REPRESENTATION AND PROCESSING
+####################################################################################################
+  +---------------------+---------------------------------------------------------+--------------------------------------------------------+
+  | Aspect              | RDD                                                     | DataFrame                                              |
+  +---------------------+---------------------------------------------------------+--------------------------------------------------------+
+  | Data representation | distributed collection of JVM objects (here SaleRecord) | distributed table of rows with named, typed columns    |
+  | Schema              | unknown to Spark - lives only in your code              | known to Spark (printSchema) and used for optimisation |
+  | In-memory format    | Java objects: headers, pointers, String objects         | Tungsten binary rows; cache is columnar + compressed   |
+  | API style           | functional lambdas: map, filter, reduceByKey            | declarative: select, filter, groupBy, agg, SQL         |
+  | Optimisation        | none - lambdas run exactly as written                   | Catalyst optimizer, whole-stage code generation, AQE   |
+  | Type safety         | compile time (case-class fields)                        | column names checked when the plan is analysed         |
+  | Best suited to      | unstructured data, fine-grained control                 | structured data, aggregation, SQL-style analytics      |
+  +---------------------+---------------------------------------------------------+--------------------------------------------------------+
+
+--- 5.1  The same question - revenue and units per category - written both ways --------------------
+  RDD:        salesRdd.map(r => (r.category, (r.totalSales, r.quantity.toLong)))
+                     .reduceByKey((a, b) => (a._1 + b._1, a._2 + b._2))
+                     .collect()                         // then sorted by revenue on the driver
+
+  DataFrame:  salesDf.groupBy("category")
+                    .agg(sum("total_sales").as("revenue"), sum("quantity_sold").as("units"))
+                    .collect()                          // then sorted by revenue on the driver
+
+  +-----------------+------------------+------------------------+-----------+-----------------+
+  | Category        | RDD revenue (Rs) | DataFrame revenue (Rs) | RDD units | DataFrame units |
+  +-----------------+------------------+------------------------+-----------+-----------------+
+  | Technology      |    69,400,784.73 |          69,400,784.73 |      6939 |            6939 |
+  | Furniture       |    61,562,629.24 |          61,562,629.24 |      8026 |            8026 |
+  | Office Supplies |    59,680,903.55 |          59,680,903.55 |     22906 |           22906 |
+  +-----------------+------------------+------------------------+-----------+-----------------+
+  > Results identical: true. The RDD side needs a case class and positional field access to rebuild
+    structure that the DataFrame already knows from its schema.
+
+--- 5.2  Measured execution: original data and data replicated 100x (both cached in memory) --------
+  +---------------------------+----------+----------------+------------+------------------+
+  | Metric                    | RDD (1x) | DataFrame (1x) | RDD (100x) | DataFrame (100x) |
+  +---------------------------+----------+----------------+------------+------------------+
+  | Rows                      |     9993 |           9993 |     999300 |           999300 |
+  | Median time of 5 runs     | 117.8 ms |       243.0 ms |   208.1 ms |         390.5 ms |
+  | Shuffle data written      |   2.3 KB |         1.1 KB |     2.3 KB |           1.1 KB |
+  | Size of the cached data   |  2.22 MB |        1.18 MB |  225.04 MB |         16.05 MB |
+  | Partitions held in memory |      4/4 |            4/4 |        4/4 |              4/4 |
+  +---------------------------+----------+----------------+------------+------------------+
+  > At 100x the DataFrame query (390 ms) was 1.9x slower than the RDD query (208 ms), shuffled 2.1x
+    less data, and its cache used 14.0x less memory (Storage tab of the Spark UI). Adding 989,307
+    rows cost the RDD 90 ms and the DataFrame 147 ms. (At 1x the 'sales_clean' cache holds all 17
+    columns; the RDD keeps only 6 fields.)
+  * Why the RDD is not slower in this test: its MEMORY_ONLY cache keeps ready-made Java objects, so
+    the lambdas do no decoding at all - paid for with far more memory. Every DataFrame query also
+    pays a fixed cost for Catalyst planning, code generation and AQE (which runs the shuffle as a
+    separate job); that cost is visible in the 1x column, and the extra time per extra row is
+    similar for both.
+  * Where DataFrames pay off: the much smaller cache lets far more data stay in memory (an object
+    RDD spills or recomputes much sooner and puts pressure on the garbage collector), shuffles are
+    smaller, and when reading files Catalyst prunes columns and pushes filters into the scan (Task
+    7), whereas an RDD must read and parse every field of every line. The optimizer also rewrites
+    complex multi-step queries and chooses join strategies, which hand-written RDD code cannot get
+    for free.
+
+  RDD lineage (Spark only sees a chain of opaque functions - nothing to optimise):
+    (4) ShuffledRDD[516] at reduceByKey at SalesAnalysis.scala:587 []
+     +-(4) MapPartitionsRDD[515] at map at SalesAnalysis.scala:587 []
+        |  sales_rdd MapPartitionsRDD[343] at map at SalesAnalysis.scala:497 []
+        |      CachedPartitions: 4; MemorySize: 2.2 MiB; DiskSize: 0.0 B
+        |  MapPartitionsRDD[342] at rdd at SalesAnalysis.scala:497 []
+        |  SQLExecutionRDD[341] at rdd at SalesAnalysis.scala:497 []
+        |  MapPartitionsRDD[340] at rdd at SalesAnalysis.scala:497 []
+        |  MapPartitionsRDD[339] at rdd at SalesAnalysis.scala:497 []
+        |  MapPartitionsRDD[338] at rdd at SalesAnalysis.scala:497 []
+        |  MapPartitionsRDD[337] at rdd at SalesAnalysis.scala:497 []
+        |  In-memory table sales_clean MapPartitionsRDD[132] at count at SalesAnalysis.scala:275 []
+        |      CachedPartitions: 4; MemorySize: 1211.2 KiB; DiskSize: 0.0 B
+        |  MapPartitionsRDD[131] at count at SalesAnalysis.scala:275 []
+        |  CoalescedRDD[130] at count at SalesAnalysis.scala:275 []
+        |  MapPartitionsRDD[129] at count at SalesAnalysis.scala:275 []
+        |  MapPartitionsRDD[128] at count at SalesAnalysis.scala:275 []
+        |  MapPartitionsRDD[127] at count at SalesAnalysis.scala:275 []
+        |  MapPartitionsRDD[126] at count at SalesAnalysis.scala:275 []
+        |  ShuffledRowRDD[125] at count at SalesAnalysis.scala:275 []
+        +-(1) MapPartitionsRDD[124] at count at SalesAnalysis.scala:275 []
+           |  MapPartitionsRDD[123] at count at SalesAnalysis.scala:275 []
+           |  MapPartitionsRDD[122] at count at SalesAnalysis.scala:275 []
+           |  MapPartitionsRDD[121] at count at SalesAnalysis.scala:275 []
+           |  MapPartitionsRDD[120] at count at SalesAnalysis.scala:275 []
+           |  MapPartitionsRDD[119] at count at SalesAnalysis.scala:275 []
+           |  In-memory table sales_raw MapPartitionsRDD[3] at count at SalesAnalysis.scala:154 []
+           |      CachedPartitions: 1; MemorySize: 681.2 KiB; DiskSize: 0.0 B
+           |  MapPartitionsRDD[2] at count at SalesAnalysis.scala:154 []
+           |  MapPartitionsRDD[1] at count at SalesAnalysis.scala:154 []
+           |  FileScanRDD[0] at count at SalesAnalysis.scala:154 []
+
+####################################################################################################
+#  TASK 6 - EXECUTION PLAN AND DAG (SPARK UI)
+####################################################################################################
+  * SQL / DataFrame tab: one entry per query with its physical plan drawn as a graph (scan,
+    aggregate, exchange = shuffle, sort) and per-operator metrics. Jobs / Stages tabs: the DAG of
+    stages and tasks each query ran. Storage tab: cached DataFrames and RDDs with their memory size.
+    Screenshots are in docs/images.
+  val query = spark.read.schema(TransactionSchema).csv("data/sales_transactions.csv")
+    .withColumn("total_sales", round(col("quantity_sold") * col("unit_price") * (lit(1.0) - col("discount")), 2))
+    .groupBy("category").agg(count(lit(1)).as("transactions"), sum("total_sales").as("revenue"))
+    .orderBy(desc("revenue"))
+  > Run directly on the CSV file (not the cached clean table) so the plan starts at the file scan;
+    its totals therefore still include the one duplicate line that Task 3 removes.
+
+--- Physical plan of 'revenue by category'          query.explain("formatted") ---------------------
+== Physical Plan ==
+AdaptiveSparkPlan (8)
++- Sort (7)
+   +- Exchange (6)
+      +- HashAggregate (5)
+         +- Exchange (4)
+            +- HashAggregate (3)
+               +- Project (2)
+                  +- Scan csv  (1)
+
+
+(1) Scan csv 
+Output [4]: [category#22390, quantity_sold#22395, unit_price#22396, discount#22397]
+Batched: false
+Location: InMemoryFileIndex [file:/home/claude/sales-dataframe-analysis/data/sales_transactions.csv]
+ReadSchema: struct<category:string,quantity_sold:int,unit_price:double,discount:double>
+
+(2) Project
+Output [2]: [category#22390, round(((cast(quantity_sold#22395 as double) * unit_price#22396) * (1.0 - discount#22397)), 2) AS total_sales#22413]
+Input [4]: [category#22390, quantity_sold#22395, unit_price#22396, discount#22397]
+
+(3) HashAggregate
+Input [2]: [category#22390, total_sales#22413]
+Keys [1]: [category#22390]
+Functions [2]: [partial_count(1), partial_sum(total_sales#22413)]
+Aggregate Attributes [2]: [count#22452L, sum#22453]
+Results [3]: [category#22390, count#22454L, sum#22455]
+
+(4) Exchange
+Input [3]: [category#22390, count#22454L, sum#22455]
+Arguments: hashpartitioning(category#22390, 200), ENSURE_REQUIREMENTS, [plan_id=3980]
+
+(5) HashAggregate
+Input [3]: [category#22390, count#22454L, sum#22455]
+Keys [1]: [category#22390]
+Functions [2]: [count(1), sum(total_sales#22413)]
+Aggregate Attributes [2]: [count(1)#22445L, sum(total_sales#22413)#22447]
+Results [3]: [category#22390, count(1)#22445L AS transactions#22446L, sum(total_sales#22413)#22447 AS revenue#22448]
+
+(6) Exchange
+Input [3]: [category#22390, transactions#22446L, revenue#22448]
+Arguments: rangepartitioning(revenue#22448 DESC NULLS LAST, 200), ENSURE_REQUIREMENTS, [plan_id=3983]
+
+(7) Sort
+Input [3]: [category#22390, transactions#22446L, revenue#22448]
+Arguments: [revenue#22448 DESC NULLS LAST], true, 0
+
+(8) AdaptiveSparkPlan
+Output [3]: [category#22390, transactions#22446L, revenue#22448]
+Arguments: isFinalPlan=false
+
+
+  Jobs and stages it launched (captured by the SparkListener):
+    Job 129
+      Stage 315  ResultStage        1 task(s)   EXECUTED          [collect at SalesAnalysis.scala:616]
+    Job 130
+      Stage 316  ShuffleMapStage    1 task(s)   SKIPPED (reused)  [collect at SalesAnalysis.scala:616]
+      Stage 317  ResultStage        1 task(s)   EXECUTED          [collect at SalesAnalysis.scala:616]
+    Job 131
+      Stage 318  ShuffleMapStage    1 task(s)   SKIPPED (reused)  [collect at SalesAnalysis.scala:616]
+      Stage 319  ResultStage        1 task(s)   EXECUTED          [collect at SalesAnalysis.scala:616]
+    Job 132
+      Stage 320  ShuffleMapStage    1 task(s)   SKIPPED (reused)  [collect at SalesAnalysis.scala:616]
+      Stage 321  ShuffleMapStage    1 task(s)   SKIPPED (reused)  [collect at SalesAnalysis.scala:616]
+      Stage 322  ResultStage        1 task(s)   EXECUTED          [collect at SalesAnalysis.scala:616]
+  Result: Technology=Rs 69,400,785, Furniture=Rs 61,585,983, Office Supplies=Rs 59,680,904
+
+  * Reading the plan bottom-up: Scan csv reads only the 4 needed columns; Project computes
+    total_sales; HashAggregate (partial) pre-aggregates inside each partition; Exchange
+    hashpartitioning(category) is the shuffle (a stage boundary); HashAggregate (final) merges the
+    partial sums; Exchange rangepartitioning + Sort implement orderBy. Operators marked * (n) are
+    fused by whole-stage code generation into a single generated Java function.
+  * AdaptiveSparkPlan: Adaptive Query Execution re-optimises at run time from real shuffle
+    statistics - it coalesces the 200 configured shuffle partitions into a few. Each shuffle runs as
+    its own small job, so stages already computed show as SKIPPED.
+
+####################################################################################################
+#  TASK 7 - LAZY EVALUATION AND HOW SPARK OPTIMISES DATAFRAME QUERIES
+####################################################################################################
+
+--- 7.1  Reading is lazy - unless Spark has to look at the data to infer the schema ----------------
+  +----------------------------------------------------+---------------+
+  | Code                                               | Jobs launched |
+  +----------------------------------------------------+---------------+
+  | spark.read.option("inferSchema", "true").csv(path) |             2 |
+  | spark.read.schema(TransactionSchema).csv(path)     |             0 |
+  +----------------------------------------------------+---------------+
+  > Schema inference must scan the file, so it runs jobs immediately. With an explicit schema,
+    reading is a pure transformation: nothing is read until an action.
+
+--- 7.2  Transformations build a plan; only the action executes it ---------------------------------
+  val techByRegion = fileDf.filter(col("category") === "Technology")
+    .withColumn("total_sales", col("quantity_sold") * col("unit_price") * (lit(1.0) - col("discount")))
+    .groupBy("region").agg(round(sum("total_sales"), 2).as("technology_revenue"))
+    .orderBy(desc("technology_revenue"))
+    .select(col("region"), format_number(col("technology_revenue"), 2).as("technology_revenue_inr"))
+  Time to define 5 transformations : 30.1 ms
+  Jobs launched                    : 0
+
+  techByRegion.show()  - the action:
++-------+----------------------+
+| region|technology_revenue_inr|
++-------+----------------------+
+|   East|         21,992,840.42|
+|   West|         20,915,322.06|
+|Central|         14,144,553.90|
+|  South|         12,348,068.36|
++-------+----------------------+
+
+  Jobs launched by show() : 2
+
+--- 7.3  Catalyst optimizer: what Spark does to a deliberately inefficient query -------------------
+  val query = fileDf
+    .withColumn("gross_amount", col("quantity_sold") * col("unit_price"))
+    .withColumn("gst_rate", lit(0.09) * lit(2))          // constant expression, never used later
+    .filter(col("quantity_sold") >= 5)                   // two separate filters ...
+    .filter(col("region") === "West")                    // ... written after the projections
+    .select("category", "region", "quantity_sold", "gross_amount", "gst_rate")
+    .groupBy("category").agg(round(sum("gross_amount"), 2).as("west_bulk_revenue"))
+
+  == Analyzed logical plan (what was written) ==
+    Aggregate [category#22518], [category#22518, round(sum(gross_amount#22598), 2) AS west_bulk_revenue#22642]
+    +- Project [category#22518, region#22522, quantity_sold#22523, gross_amount#22598, gst_rate#22614]
+       +- Filter (region#22522 = West)
+          +- Filter (quantity_sold#22523 >= 5)
+             +- Project [transaction_id#22513, order_id#22514, transaction_date#22515, product_id#22516, product_name#22517, category#22518, sub_category#22519, store_location#22520, state#22521, region#22522, quantity_sold#22523, unit_price#22524, discount#22525, profit#22526, gross_amount#22598, (0.09 * cast(2 as double)) AS gst_rate#22614]
+                +- Project [transaction_id#22513, order_id#22514, transaction_date#22515, product_id#22516, product_name#22517, category#22518, sub_category#22519, store_location#22520, state#22521, region#22522, quantity_sold#22523, unit_price#22524, discount#22525, profit#22526, (cast(quantity_sold#22523 as double) * unit_price#22524) AS gross_amount#22598]
+                   +- Relation [transaction_id#22513,order_id#22514,transaction_date#22515,product_id#22516,product_name#22517,category#22518,sub_category#22519,store_location#22520,state#22521,region#22522,quantity_sold#22523,unit_price#22524,discount#22525,profit#22526] csv
+  == Optimized logical plan (after Catalyst) ==
+    Aggregate [category#22518], [category#22518, round(sum(gross_amount#22598), 2) AS west_bulk_revenue#22642]
+    +- Project [category#22518, (cast(quantity_sold#22523 as double) * unit_price#22524) AS gross_amount#22598]
+       +- Filter ((isnotnull(quantity_sold#22523) AND isnotnull(region#22522)) AND ((quantity_sold#22523 >= 5) AND (region#22522 = West)))
+          +- Relation [transaction_id#22513,order_id#22514,transaction_date#22515,product_id#22516,product_name#22517,category#22518,sub_category#22519,store_location#22520,state#22521,region#22522,quantity_sold#22523,unit_price#22524,discount#22525,profit#22526] csv
+  == Physical plan ==
+    AdaptiveSparkPlan isFinalPlan=false
+    +- HashAggregate(keys=[category#22518], functions=[sum(gross_amount#22598)], output=[category#22518, west_bulk_revenue#22642])
+       +- Exchange hashpartitioning(category#22518, 200), ENSURE_REQUIREMENTS, [plan_id=4148]
+          +- HashAggregate(keys=[category#22518], functions=[partial_sum(gross_amount#22598)], output=[category#22518, sum#22646])
+             +- Project [category#22518, (cast(quantity_sold#22523 as double) * unit_price#22524) AS gross_amount#22598]
+                +- Filter (((isnotnull(quantity_sold#22523) AND isnotnull(region#22522)) AND (quantity_sold#22523 >= 5)) AND (region#22522 = West))
+                   +- FileScan csv [category#22518,region#22522,quantity_sold#22523,unit_price#22524] Batched: false, DataFilters: [isnotnull(quantity_sold#22523), isnotnull(region#22522), (quantity_sold#22523 >= 5), (region#225..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/home/claude/sales-dataframe-analysis/data/sales_transactions.csv], PartitionFilters: [], PushedFilters: [IsNotNull(quantity_sold), IsNotNull(region), GreaterThanOrEqual(quantity_sold,5), EqualTo(region..., ReadSchema: struct<category:string,region:string,quantity_sold:int,unit_price:double>
+  +-------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------+
+  | Optimisation            | Evidence from the plans above                                                                                                                      |
+  +-------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------+
+  | Combine filters         | Filter operators: 2 in the analyzed plan -> 1 after optimisation                                                                                   |
+  | Predicate pushdown      | pushed into the CSV scan - PushedFilters: [IsNotNull(quantity_sold), IsNotNull(region), GreaterThanOrEqual(quantity_sold,5), EqualTo(region,West)] |
+  | Column pruning          | only 4 of 14 columns are read - ReadSchema: struct<category:string,region:string,quantity_sold:int,unit_price:double>                              |
+  | Dead-column elimination | 'gst_rate' appears in the optimized plan: false                                                                                                    |
+  | Filter before compute   | gross_amount is now calculated only for rows that pass the filter                                                                                  |
+  | Whole-stage codegen     | operators marked *(n) in the physical plan run as one generated function                                                                           |
+  +-------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------+
+
+--- 7.4  Constant folding --------------------------------------------------------------------------
+  Written   : col("unit_price") * (lit(100) - lit(18)) / lit(100)
+  Optimized : Project [((unit_price#22524 * 82.0) / 100.0) AS price_after_18pct_off#22647]
+  > Catalyst evaluated 100 - 18 = 82 once at planning time instead of once per row.
+
+--- 7.5  The DataFrame API and Spark SQL compile to the same optimized plan ------------------------
+  SQL : SELECT category, ROUND(SUM(quantity_sold * unit_price), 2) ... WHERE quantity_sold >= 5 AND region = 'West' GROUP BY category
+  API : fileDf.filter(...).groupBy("category").agg(round(sum(col("quantity_sold") * col("unit_price")), 2))
+  Optimized plans identical (ignoring expression IDs) : true
+
+--- 7.6  Adaptive Query Execution re-plans at run time ---------------------------------------------
+  Result: Office Supplies=Rs 11,083,217, Furniture=Rs 13,546,993, Technology=Rs 12,297,799
+  Final plan after execution:
+    AdaptiveSparkPlan isFinalPlan=true
+    +- == Final Plan ==
+       *(2) HashAggregate(keys=[category#22518], functions=[sum(gross_amount#22598)], output=[category#22518, west_bulk_revenue#22642])
+       +- AQEShuffleRead coalesced
+          +- ShuffleQueryStage 0
+             +- Exchange hashpartitioning(category#22518, 200), ENSURE_REQUIREMENTS, [plan_id=4167]
+                +- *(1) HashAggregate(keys=[category#22518], functions=[partial_sum(gross_amount#22598)], output=[category#22518, sum#22646])
+                   +- *(1) Project [category#22518, (cast(quantity_sold#22523 as double) * unit_price#22524) AS gross_amount#22598]
+                      +- *(1) Filter (((isnotnull(quantity_sold#22523) AND isnotnull(region#22522)) AND (quantity_sold#22523 >= 5)) AND (region#22522 = West))
+                         +- FileScan csv [category#22518,region#22522,quantity_sold#22523,unit_price#22524] Batched: false, DataFilters: [isnotnull(quantity_sold#22523), isnotnull(region#22522), (quantity_sold#22523 >= 5), (region#225..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/home/claude/sales-dataframe-analysis/data/sales_transactions.csv], PartitionFilters: [], PushedFilters: [IsNotNull(quantity_sold), IsNotNull(region), GreaterThanOrEqual(quantity_sold,5), EqualTo(region..., ReadSchema: struct<category:string,region:string,quantity_sold:int,unit_price:double>
+    +- == Initial Plan ==
+       HashAggregate(keys=[category#22518], functions=[sum(gross_amount#22598)], output=[category#22518, west_bulk_revenue#22642])
+       +- Exchange hashpartitioning(category#22518, 200), ENSURE_REQUIREMENTS, [plan_id=4148]
+          +- HashAggregate(keys=[category#22518], functions=[partial_sum(gross_amount#22598)], output=[category#22518, sum#22646])
+             +- Project [category#22518, (cast(quantity_sold#22523 as double) * unit_price#22524) AS gross_amount#22598]
+                +- Filter (((isnotnull(quantity_sold#22523) AND isnotnull(region#22522)) AND (quantity_sold#22523 >= 5)) AND (region#22522 = West))
+                   +- FileScan csv [category#22518,region#22522,quantity_sold#22523,unit_price#22524] Batched: false, DataFilters: [isnotnull(quantity_sold#22523), isnotnull(region#22522), (quantity_sold#22523 >= 5), (region#225..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/home/claude/sales-dataframe-analysis/data/sales_transactions.csv], PartitionFilters: [], PushedFilters: [IsNotNull(quantity_sold), IsNotNull(region), GreaterThanOrEqual(quantity_sold,5), EqualTo(region..., ReadSchema: struct<category:string,region:string,quantity_sold:int,unit_price:double>
+  > isFinalPlan=true: AQE replaced the initial plan using real shuffle statistics - the shuffle read
+    was coalesced from 200 partitions into far fewer.
+
+====================================================================================================
+                              SUMMARY - ALL ASSIGNMENT TASKS EXECUTED
+====================================================================================================
+  +------+----------------------------------------------------------------------------------+---------------------------------------------------------------------------------+
+  | Task | Requirement                                                                      | Implemented with                                                                |
+  +------+----------------------------------------------------------------------------------+---------------------------------------------------------------------------------+
+  | 1    | CSV dataset with the required attributes                                         | PrepareDataset -> data/sales_transactions.csv                                   |
+  | 2    | DataFrame from the CSV                                                           | spark.read.schema(...).csv(...) + cacheTable                                    |
+  | 3    | Schema, data quality, totals, category / product / location revenue, > Rs 10,000 | printSchema, null & rule checks, withColumn, groupBy/agg, orderBy/limit, filter |
+  | 4    | Grouping, aggregation, sorting, filtering                                        | year trend, window rank, pivot, discount bands, HAVING-style filter             |
+  | 5    | RDD vs DataFrame                                                                 | same query both ways: results, timing, shuffle bytes, cache size                |
+  | 6    | Execution plan and DAG                                                           | explain("formatted"), captured jobs/stages, Spark UI screenshots                |
+  | 7    | Lazy evaluation and optimisation                                                 | job counts, analyzed vs optimized plans, pushdown, pruning, AQE                 |
+  +------+----------------------------------------------------------------------------------+---------------------------------------------------------------------------------+
+  Spark jobs run   : 139
+  Stages completed : 152
+
+Spark UI is live at http://localhost:4040 - see the SQL / DataFrame, Jobs, Stages and Storage tabs.
+Press ENTER to stop the application...
